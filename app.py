@@ -20,7 +20,10 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from predict import (
     holdout_backtest, load_bundle, predict_next_close, recent_series, score_headline,
+    validate_ticker,
 )
+
+MAX_HEADLINE_CHARS = 300
 
 app = Flask(__name__, template_folder=str(ROOT / "templates"), static_folder=str(ROOT / "static"))
 
@@ -30,10 +33,10 @@ print("Ready.")
 
 
 def _clean_ticker(raw: str | None) -> str:
-    if not raw:
+    """Default to AAPL when empty; otherwise validate (raises ValueError)."""
+    if not raw or not raw.strip():
         return "AAPL"
-    t = raw.strip().upper()
-    return t or "AAPL"
+    return validate_ticker(raw)
 
 
 @app.route("/")
@@ -47,8 +50,8 @@ def index():
 
 @app.get("/api/history")
 def api_history():
-    ticker = _clean_ticker(request.args.get("ticker"))
     try:
+        ticker = _clean_ticker(request.args.get("ticker"))
         return jsonify(recent_series(ticker, tail=180))
     except Exception as exc:
         return jsonify({"error": str(exc)}), 400
@@ -56,8 +59,8 @@ def api_history():
 
 @app.get("/api/backtest")
 def api_backtest():
-    ticker = _clean_ticker(request.args.get("ticker"))
     try:
+        ticker = _clean_ticker(request.args.get("ticker"))
         return jsonify(holdout_backtest(BUNDLE, ticker, tail=120))
     except Exception as exc:
         return jsonify({"error": str(exc)}), 400
@@ -66,20 +69,14 @@ def api_backtest():
 @app.post("/api/predict")
 def api_predict():
     payload = request.get_json(silent=True) or {}
-    ticker = _clean_ticker(payload.get("ticker"))
-    headline = (payload.get("headline") or "").strip()
-    explicit = payload.get("sentiment_score")
-
-    if explicit is not None:
-        try:
-            sentiment = float(explicit)
-        except (TypeError, ValueError):
-            return jsonify({"error": "sentiment_score must be a number"}), 400
-    else:
-        sentiment = score_headline(headline)
+    headline = str(payload.get("headline") or "").strip()
+    if len(headline) > MAX_HEADLINE_CHARS:
+        return jsonify({"error": f"headline must be at most {MAX_HEADLINE_CHARS} characters"}), 400
 
     try:
-        result = predict_next_close(BUNDLE, ticker, sentiment)
+        ticker = _clean_ticker(payload.get("ticker"))
+        # VADER score is informational only; it is not a model input.
+        result = predict_next_close(BUNDLE, ticker, score_headline(headline))
     except Exception as exc:
         return jsonify({"error": str(exc)}), 400
 

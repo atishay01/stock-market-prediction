@@ -50,26 +50,43 @@ def _scale_free(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def sentiment_proxy(close: pd.Series) -> pd.Series:
+    """The values the committed models actually saw in the ``sentiment_score`` column.
+
+    IMPORTANT: despite its name this is **not** news sentiment. It is the
+    previous day's return, clipped to +/-5% and scaled to [-1, 1]. The column
+    name is kept only because the saved models, scaler and
+    ``feature_columns.json`` all expect it; renaming it requires retraining.
+
+    Training (``build_features``) and inference (``build_inference_features``)
+    both call this one function, so the two can never drift apart again.
+    """
+    return (close.pct_change().shift(1).clip(-0.05, 0.05) / 0.05).fillna(0.0)
+
+
 def build_features(df: pd.DataFrame, sentiment_col: pd.Series | None = None) -> pd.DataFrame:
-    """Training-time feature build. Derives sentiment proxy from prior-day returns
-    when no external sentiment series is supplied. Adds `target_return`."""
+    """Training-time feature build. Adds ``target_return`` (next-day return).
+
+    Uses :func:`sentiment_proxy` unless an external, date-aligned sentiment
+    series is supplied (none is available for the committed models).
+    """
     out = _scale_free(df)
     if sentiment_col is None:
-        proxy = out["Close"].pct_change().shift(1).clip(-0.05, 0.05) / 0.05
-        out["sentiment_score"] = proxy.fillna(0.0)
+        out["sentiment_score"] = sentiment_proxy(out["Close"])
     else:
         out["sentiment_score"] = sentiment_col.reindex(out.index).fillna(0.0).clip(-1, 1)
     out["target_return"] = out["Close"].pct_change().shift(-1)
     return out.dropna().reset_index(drop=True)
 
 
-def build_inference_features(df: pd.DataFrame, sentiment_score: float = 0.0) -> pd.DataFrame:
-    """Inference-time feature build. The last row's sentiment is set from the
-    caller-provided VADER score; all prior rows get 0 (no look-ahead)."""
+def build_inference_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Inference-time feature build, identical to training minus the target.
+
+    A user-supplied headline is deliberately NOT injected here: the models were
+    never trained on real sentiment, so feeding them a VADER score would move
+    the prediction by an amount that means nothing. Headline sentiment is
+    reported alongside the forecast for context only (see ``predict.py``).
+    """
     out = _scale_free(df)
-    out["sentiment_score"] = 0.0
-    if len(out) > 0:
-        out.iloc[-1, out.columns.get_loc("sentiment_score")] = float(
-            np.clip(sentiment_score, -1, 1)
-        )
+    out["sentiment_score"] = sentiment_proxy(out["Close"])
     return out.dropna().reset_index(drop=True)
