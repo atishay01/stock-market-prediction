@@ -31,6 +31,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.preprocessing import StandardScaler
 
+from data_quality import ticker_coverage
 from features import FEATURE_COLUMNS, build_features
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -246,12 +247,32 @@ def train_lstm(train_df, test_df, scaler, y_mean, y_std):
 # Main
 # ----------------------------------------------------------------------
 def main() -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit with an error if any requested ticker fails to download",
+    )
+    args = ap.parse_args()
+
     end = date.today()
     start = (end - timedelta(days=365 * YEARS_HISTORY)).isoformat()
 
     ticker_dfs = download_tickers(TRAIN_TICKERS, start=start)
     if not ticker_dfs:
         raise SystemExit("No ticker data downloaded — check your internet connection.")
+
+    coverage = ticker_coverage(TRAIN_TICKERS, list(ticker_dfs))
+    if coverage["skipped_tickers"]:
+        banner = (
+            f"WARNING: {len(coverage['skipped_tickers'])} of {len(TRAIN_TICKERS)} tickers "
+            f"were NOT downloaded and are missing from training: {coverage['skipped_tickers']}"
+        )
+        if args.strict:
+            raise SystemExit(banner)
+        print("\n" + "!" * len(banner) + "\n" + banner + "\n" + "!" * len(banner) + "\n")
 
     combined = build_combined(ticker_dfs)
     print(f"Combined feature rows: {len(combined)} across {combined['ticker'].nunique()} tickers")
@@ -315,12 +336,10 @@ def main() -> None:
 
     # Per-ticker breakdown for the dashboard.
     per_ticker = {}
-    offset_te = 0
     for t, g in test_df.groupby("ticker"):
-        n = len(g)
         yt = g["target_return"].values
         pc = g["Close"].values
-        pred_ret = rf_model.predict(g[FEATURE_COLUMNS].values)
+        pred_ret = rf_model.predict(g[FEATURE_COLUMNS])  # DataFrame: names/order checked
         tc = pc * (1.0 + yt)
         pr = pc * (1.0 + pred_ret)
         per_ticker[t] = _metrics(tc, pr, pc)
@@ -333,6 +352,7 @@ def main() -> None:
     summary = {
         "feature_columns": FEATURE_COLUMNS,
         "train_tickers": list(ticker_dfs.keys()),
+        **coverage,
         "persistence_baseline": {"metrics": persistence_metrics},
         "random_forest": {
             "metrics": rf_metrics_test,
