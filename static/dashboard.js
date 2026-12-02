@@ -132,7 +132,7 @@ document.getElementById("predict-form").addEventListener("submit", async (e) => 
       `Ticker:                        ${r.ticker}`,
       `Last close (${r.last_date}):   $${r.last_close}`,
       `Next trading date:             ${r.next_trading_date}`,
-      `VADER sentiment score:         ${r.sentiment_score}`,
+      `Headline sentiment (VADER):    ${r.headline_sentiment}   (shown for context; not a model input)`,
       ``,
       `Random Forest predicted close: $${r.rf_prediction}   (${sign(r.rf_change_pct)}${r.rf_change_pct}%)`,
     ];

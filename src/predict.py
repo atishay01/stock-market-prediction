@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -144,8 +145,25 @@ def load_bundle() -> PredictionBundle:
 _CACHE_DIR = ROOT / "data" / "cache"
 
 
+# Letters/digits with an optional leading ^ (indices) and an optional .X / -X
+# share-class suffix (BRK-B, BF.B). Anything else, in particular path
+# separators, is rejected before it can reach yfinance or the filesystem.
+_TICKER_RE = re.compile(r"^\^?[A-Z0-9]{1,6}([.\-][A-Z0-9]{1,3})?$")
+
+
+def validate_ticker(raw: str) -> str:
+    """Return the normalised ticker, or raise ValueError if it is not plausible."""
+    ticker = (raw or "").strip().upper()
+    if not _TICKER_RE.fullmatch(ticker):
+        raise ValueError(
+            "Invalid ticker. Use letters/digits such as AAPL, BRK-B or ^GSPC (max 10 characters)."
+        )
+    return ticker
+
+
 def _safe_name(ticker: str) -> str:
-    return ticker.replace("^", "_").upper()
+    # Validation here too: this value becomes part of a file path.
+    return validate_ticker(ticker).replace("^", "_")
 
 
 def _load_snapshot(ticker: str) -> pd.DataFrame | None:
@@ -162,7 +180,8 @@ def _load_snapshot(ticker: str) -> pd.DataFrame | None:
 def fetch_ticker_history(ticker: str, period: str = "1y") -> pd.DataFrame:
     """Download recent OHLCV for a ticker. Tries yfinance first; falls back
     to bundled CSV snapshot if blocked. In-memory cached for 5 minutes."""
-    key = (ticker.upper(), period)
+    ticker = validate_ticker(ticker)
+    key = (ticker, period)
     now = time.time()
     cached = _HISTORY_CACHE.get(key)
     if cached and now - cached[0] < _CACHE_TTL:
@@ -202,9 +221,15 @@ def fetch_ticker_history(ticker: str, period: str = "1y") -> pd.DataFrame:
     return df
 
 
-def predict_next_close(bundle: PredictionBundle, ticker: str, sentiment_score: float) -> dict:
+def predict_next_close(bundle: PredictionBundle, ticker: str, headline_sentiment: float = 0.0) -> dict:
+    """Forecast the next close.
+
+    ``headline_sentiment`` (VADER) is echoed back for display only. It is NOT a
+    model input: the models were trained on a lagged-return proxy, so the same
+    ticker and data always yield the same forecast whatever the headline says.
+    """
     history_raw = fetch_ticker_history(ticker, period="6mo")
-    features = build_inference_features(history_raw, sentiment_score)
+    features = build_inference_features(history_raw)
     if features.empty:
         raise ValueError(f"Not enough data to build features for '{ticker}'.")
 
@@ -216,7 +241,7 @@ def predict_next_close(bundle: PredictionBundle, ticker: str, sentiment_score: f
 
     last_close = float(history_raw["Close"].iloc[-1])
 
-    row = features[FEATURE_COLUMNS].iloc[[-1]].values
+    row = features[FEATURE_COLUMNS].iloc[[-1]]  # DataFrame: sklearn checks names/order
     rf_return = float(bundle.rf_model.predict(row)[0])
     rf_pred = last_close * (1.0 + rf_return)
 
@@ -245,7 +270,8 @@ def predict_next_close(bundle: PredictionBundle, ticker: str, sentiment_score: f
         "lstm_prediction": round(lstm_pred, 2) if lstm_pred is not None else None,
         "rf_change_pct": round(rf_return * 100, 3),
         "lstm_change_pct": round(lstm_return * 100, 3) if lstm_return is not None else None,
-        "sentiment_score": round(float(sentiment_score), 3),
+        "headline_sentiment": round(float(headline_sentiment), 3),
+        "sentiment_used_by_model": False,
         "rf_train_mape": per_ticker.get(ticker.upper(), {}).get("mape"),
         "lstm_enabled": bundle.lstm_enabled,
         "lstm_backend": bundle.lstm_backend,
@@ -264,7 +290,7 @@ def recent_series(ticker: str, tail: int = 180) -> dict:
 
 def holdout_backtest(bundle: PredictionBundle, ticker: str, tail: int = 120) -> dict:
     history = fetch_ticker_history(ticker, period="2y")
-    features = build_inference_features(history, sentiment_score=0.0)
+    features = build_inference_features(history)
     if len(features) < 30:
         raise ValueError(f"Too few rows ({len(features)}) to backtest '{ticker}'.")
 
@@ -273,7 +299,7 @@ def holdout_backtest(bundle: PredictionBundle, ticker: str, tail: int = 120) -> 
     close_at_t = window["Close"].iloc[:-1].values
     actual_next = window["Close"].iloc[1:].values
 
-    X = window[FEATURE_COLUMNS].iloc[:-1].values
+    X = window[FEATURE_COLUMNS].iloc[:-1]  # DataFrame: sklearn checks names/order
     pred_returns = bundle.rf_model.predict(X)
     pred_close = close_at_t * (1.0 + pred_returns)
     # Persistence baseline: tomorrow = today. Shown on the chart so the viewer

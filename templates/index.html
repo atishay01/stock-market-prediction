@@ -11,7 +11,7 @@
   <header class="hero">
     <h1>Any-Ticker Next-Day Close Forecast</h1>
     <p class="subtitle">
-      Cross-ticker LSTM + Random Forest ensemble with VADER news-sentiment scoring.
+      Cross-ticker LSTM + Random Forest next-day forecasts, benchmarked against a naive &ldquo;tomorrow = today&rdquo; baseline.
       Trained on {{ metrics.train_tickers | length }} tickers
       ({{ metrics.train_tickers | join(', ') }}),
       {{ metrics.n_train_rows }} training rows, {{ metrics.n_test_rows }} held-out rows
@@ -61,7 +61,8 @@
   <section class="panel">
     <h2>Random Forest feature importance (top 10)</h2>
     <p class="hint">Which engineered features the tuned RF actually uses. Captures
-       what matters in daily-close prediction without sentiment leakage.</p>
+       what the model leans on. The column named <code>sentiment_score</code> is a
+       lagged-return proxy, not news sentiment.</p>
     <canvas id="feature-importance-chart" height="80"></canvas>
   </section>
 
@@ -69,15 +70,16 @@
     <h2>Live prediction for any ticker</h2>
     <p class="hint">
       Pulls the latest OHLCV via yfinance, builds 18 scale-free features
-      (returns, spreads, MA ratios, volatility, momentum, lag returns, sentiment),
-      and runs both models. The VADER compound score of the optional headline
-      overrides the sentiment channel for the latest bar.
+      (returns, spreads, MA ratios, volatility, momentum, lag returns, and a
+      lagged-return proxy), and runs both models. The optional headline is scored
+      with VADER and displayed for context only; it does not change the forecast
+      because the models were never trained on news sentiment.
     </p>
     <form id="predict-form">
       <input id="ticker" name="ticker" type="text"
              placeholder="Ticker (e.g. AAPL, MSFT, TSLA, ^GSPC)" value="AAPL" />
       <input id="headline" name="headline" type="text"
-             placeholder="Optional news headline for VADER sentiment" />
+             placeholder="Optional headline (scored by VADER, shown for context only)" />
       <button type="submit">Predict next close</button>
     </form>
     <div class="ticker-chips">
@@ -106,6 +108,9 @@
   </section>
 
   <footer>
+    <p class="disclaimer"><strong>Not financial advice.</strong> Educational project. Next-day
+    price forecasts are close to a coin flip: see the baseline comparison above and the README.
+    Do not trade on this.</p>
     <span>Artifacts: <code>models/lstm_model.keras</code>, <code>models/rf_model.pkl</code>,
     <code>models/lstm_scaler.pkl</code></span>
   </footer>
