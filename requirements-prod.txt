@@ -6,7 +6,7 @@
 # pulled in by pandas/scikit-learn.
 # Full requirements.txt is used for local training/development.
 flask==3.0.3
-gunicorn==23.0.0
+gunicorn==27.0.1
 pandas==2.2.2
 numpy==1.26.4
 scikit-learn==1.4.2

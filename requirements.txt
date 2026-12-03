@@ -1,5 +1,5 @@
 flask==3.0.3
-gunicorn==23.0.0  # production WSGI server (used in Render deploy)
+gunicorn==27.0.1  # production WSGI server (used in Render deploy)
 pandas==2.2.2
 numpy==1.26.4
 scikit-learn==1.4.2
